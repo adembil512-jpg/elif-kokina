@@ -1,4 +1,4 @@
-// core.js — Shared uniforms, GLSL3 fullscreen pass, render target helper, PRNG & unified frost/thaw + growth shader injector.
+// core.js — v2 Shared uniforms, GLSL3 fullscreen pass, render target helper, PRNG & unified frost/thaw + melt-front + sweep shader injector.
 // Strictly Metal / iOS Safari safe: no pow(neg), no smoothstep(hi, lo, x), zero Math.random().
 import * as THREE from 'three';
 
@@ -48,17 +48,21 @@ export function rt(w, h, o = {}) {
   });
 }
 
-// Primary coherent light directions (single source of truth)
 export const KEY_DIR = new THREE.Vector3(0.52, 0.56, 0.64).normalize();
 export const MOON_DIR = new THREE.Vector3(-0.56, 0.52, -0.64).normalize();
 export const SUN_DIR = new THREE.Vector3(0.58, 0.68, 0.45).normalize();
 
-// Shared global uniforms updated deterministically from T and thaw state
+// Shared global uniforms updated deterministically from T and interaction state
 export const U = {
   uTime: { value: 0 },
-  uGrow: { value: 1.0 },   // 0..1 bottom-up crystalline emergence
-  uThaw: { value: 0.0 },   // 0 = completely frozen, 1 = completely thawed by "Güneşim Ol"
-  uSunGlow: { value: 0.0 }, // 0..1 golden sunlight intensity burst
+  uGrow: { value: 1.0 },       // 0..1 choreographed bottom-up bouquet formation
+  uThaw: { value: 0.0 },       // 0 = completely frozen, 1 = 100% melted (ZERO ice/frost left on bouquet!)
+  uSunGlow: { value: 0.0 },    // 0..1 golden sunlight aura / sun rays
+  uFrostSweep: { value: 0.0 }, // 0..1 single crystalline shimmer sweep once formation finishes
+  uLedCh: { value: new THREE.Vector4(0, 0, 0, 0) }, // 4 independent LED string channels (0..1)
+  uLedMode: { value: 0 },      // 0 = off, 1 = holiday music rhythm, 2 = steady warm on
+  uBeat: { value: 0.0 },       // global musical beat pulse (0..1)
+  uLedGlow: { value: 0.0 },    // average LED glow intensity for snow reflection
   uKeyDir: { value: KEY_DIR.clone() },
   uMoonDir: { value: MOON_DIR.clone() },
   uSunDir: { value: SUN_DIR.clone() },
@@ -96,11 +100,11 @@ export const easeOutBack = (x) => {
   return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
 };
 
-// Shared GLSL noise helpers injected into frost/thaw materials
 const FROST_COMMON = /* glsl */`
 uniform float uFrostTime;
 uniform float uFrostGrow;
 uniform float uFrostThaw;
+uniform float uFrostSweep;
 uniform vec3 uFrostSunDir;
 varying vec3 vFrostWPos;
 varying vec3 vFrostWNorm;
@@ -140,18 +144,21 @@ float frFbm(vec3 p) {
 let _cacheSeq = 0;
 
 /**
- * Patches a MeshStandardMaterial or MeshPhysicalMaterial so every surface participates
- * in the reference video's bottom-up crystalline growth, sculptural frost/ice lock,
- * organic golden meltfront wave, lingering winter snow powder, and plush Fresnel rim.
+ * Patches MeshStandardMaterial so every surface participates in:
+ * 1) Choreographed bottom-up crystalline emergence
+ * 2) Single crystalline silver-blue shimmer sweep right when frozen bouquet finishes forming
+ * 3) Full sculptural ice/frost lock when frozen
+ * 4) Organic golden melt-front wave sweeping from sun side -> ZERO frost/snow left on bouquet when thawed!
+ * 5) Velvety plush Fresnel sheen for teddy bears when thawed
  */
 export function injectFrostThaw(material, opts = {}) {
   const {
     isPlush = false,
     isBerry = false,
     isPaper = false,
-    snowDust = 0.32,      // how much delicate snow stays on top-facing surfaces after thaw
-    frostStrength = 1.0,  // full sculptural silver-blue frost coverage when frozen
-    groundMode = false,   // if true, don't clip vertically during bouquet growth
+    snowDust = 0.30,
+    frostStrength = 1.0,
+    groundMode = false,
     minGrowY = 0.0,
     maxGrowY = 1.48,
     rimColorHex = 0xfff5e4,
@@ -159,13 +166,14 @@ export function injectFrostThaw(material, opts = {}) {
   } = opts;
 
   const rimColor = new THREE.Color(rimColorHex);
-  const key = cacheKey || `ft_${isPlush ? 'p' : ''}${isBerry ? 'b' : ''}${isPaper ? 'k' : ''}${groundMode ? 'g' : ''}_${snowDust.toFixed(2)}_${frostStrength.toFixed(2)}_${_cacheSeq++}`;
+  const key = cacheKey || `ft2_${isPlush ? 'p' : ''}${isBerry ? 'b' : ''}${isPaper ? 'k' : ''}${groundMode ? 'g' : ''}_${_cacheSeq++}`;
 
   material.customProgramCacheKey = () => key;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uFrostTime = U.uTime;
     shader.uniforms.uFrostGrow = U.uGrow;
     shader.uniforms.uFrostThaw = U.uThaw;
+    shader.uniforms.uFrostSweep = U.uFrostSweep;
     shader.uniforms.uFrostSunDir = U.uSunDir;
 
     shader.vertexShader = shader.vertexShader
@@ -197,7 +205,7 @@ export function injectFrostThaw(material, opts = {}) {
         '#include <color_fragment>',
         `#include <color_fragment>
         float _frN = frFbm(vFrostWPos * 5.2);
-        float _frSpark = frNoise3(vFrostWPos * 38.0 + vec3(0.0, uFrostTime * 0.15, 0.0));
+        float _frSpark = frNoise3(vFrostWPos * 42.0 + vec3(0.0, uFrostTime * 0.14, 0.0));
         float _frFine = frNoise3(vFrostWPos * 16.5);
         vec3 _frNrm = normalize(vFrostWNorm);
         vec3 _frView = normalize(cameraPosition - vFrostWPos);
@@ -205,87 +213,92 @@ export function injectFrostThaw(material, opts = {}) {
         float _frFres2 = _frFres * _frFres;
         float _frFres3 = _frFres2 * _frFres;
 
-        // 1. Bottom-up crystalline emergence (matches reference grow_02.jpg!)
+        // 1. Bottom-up crystalline emergence
         float _growFront = 1.0;
         ${groundMode ? '' : `
         if (uFrostGrow < 0.998) {
           float _hNorm = clamp((vFrostWPos.y - ${minGrowY.toFixed(3)}) / ${(maxGrowY - minGrowY).toFixed(3)}, 0.0, 1.0);
           float _angle = atan(vFrostWPos.x, vFrostWPos.z);
           float _waveOffset = 0.055 * sin(_angle * 5.0 + 0.8) + 0.075 * (_frN - 0.5);
-          float _cut = uFrostGrow * 1.18 - 0.06;
+          float _cut = uFrostGrow * 1.20 - 0.06;
           float _yTest = _hNorm + _waveOffset;
           if (_yTest > _cut) discard;
-          _growFront = 1.0 - smoothstep(_cut - 0.085, _cut, _yTest);
+          _growFront = 1.0 - smoothstep(_cut - 0.095, _cut, _yTest);
         }`}
 
-        // 2. Organic Freeze-to-Thaw Thermal Wave (sweeps outward & upward from bouquet heart!)
-        vec3 _heart = vec3(0.02, 0.88, 0.14);
-        float _distHeart = length((vFrostWPos - _heart) * vec3(1.0, 0.78, 1.0));
-        float _thawField = clamp(_distHeart * 0.72 + (1.0 - clamp(vFrostWPos.y / 1.45, 0.0, 1.0)) * 0.24 + (_frN - 0.5) * 0.34, 0.0, 1.0);
-        float _thawSweep = uFrostThaw * 1.42 - 0.16;
-        float _thawed = smoothstep(_thawField - 0.16, _thawField + 0.14, _thawSweep);
-        // Guarantee exact 0 at uFrostThaw=0 and exact 1 at uFrostThaw=1
-        _thawed = mix(0.0, _thawed, smoothstep(0.001, 0.05, uFrostThaw));
-        _thawed = mix(_thawed, 1.0, smoothstep(0.94, 0.999, uFrostThaw));
+        // 2. Organic Freeze-to-Thaw Thermal Wave (sweeps down/outward from sunlit crown -> 100% ice-free!)
+        vec3 _sunHeart = vec3(0.18, 1.12, 0.24);
+        float _distSun = length((vFrostWPos - _sunHeart) * vec3(0.95, 0.80, 0.95));
+        float _topBias = (1.0 - clamp(vFrostWPos.y / 1.48, 0.0, 1.0)) * 0.26;
+        float _thawField = clamp(_distSun * 0.62 + _topBias + (_frN - 0.5) * 0.30, 0.0, 1.0);
+        float _thawSweep = uFrostThaw * 1.46 - 0.16;
+        float _thawed = smoothstep(_thawField - 0.15, _thawField + 0.13, _thawSweep);
+        _thawed = mix(0.0, _thawed, smoothstep(0.001, 0.04, uFrostThaw));
+        _thawed = mix(_thawed, 1.0, smoothstep(0.92, 0.995, uFrostThaw));
         float _frostAmt = (1.0 - _thawed) * ${frostStrength.toFixed(3)};
 
-        // Glowing golden melt boundary ring while actively thawing
-        float _meltBand = smoothstep(0.08, 0.48, _thawed) * (1.0 - smoothstep(0.52, 0.92, _thawed));
-        _meltBand *= smoothstep(0.01, 0.08, uFrostThaw) * (1.0 - smoothstep(0.92, 0.99, uFrostThaw));
+        // Glowing golden-wet meltfront wave while actively thawing
+        float _meltBand = smoothstep(0.06, 0.46, _thawed) * (1.0 - smoothstep(0.54, 0.94, _thawed));
+        _meltBand *= smoothstep(0.01, 0.08, uFrostThaw) * (1.0 - smoothstep(0.90, 0.99, uFrostThaw));
 
-        // 3. Sculptural Silver-Blue Winter Frost Material (reference frame_003.jpg look!)
+        // 3. Sculptural Silver-Blue Winter Frost Material when frozen
         float _baseLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
         float _frostTone = clamp(0.32 + _baseLum * 0.56 + _frFine * 0.20 + _frFres2 * 0.34, 0.0, 1.15);
-        vec3 _iceDeep = vec3(0.32, 0.44, 0.62);
-        vec3 _iceMid  = vec3(0.66, 0.78, 0.94);
-        vec3 _iceTip  = vec3(0.96, 0.99, 1.04);
+        vec3 _iceDeep = vec3(0.30, 0.43, 0.62);
+        vec3 _iceMid  = vec3(0.66, 0.79, 0.96);
+        vec3 _iceTip  = vec3(0.96, 0.99, 1.05);
         vec3 _frostedCol = mix(_iceDeep, _iceMid, clamp(_frostTone, 0.0, 1.0));
         _frostedCol = mix(_frostedCol, _iceTip, clamp(_frFres2 * 0.68 + smoothstep(0.45, 0.90, _frNrm.y) * 0.32 + smoothstep(0.84, 0.98, _frSpark) * 0.42, 0.0, 1.0));
 
-        // Let very slight warm hint ghost through deepest red berries so form reads richly even when frozen
-        ${isBerry ? '_frostedCol = mix(_frostedCol, vec3(0.58, 0.62, 0.78), 0.22);' : ''}
-        ${isPlush ? '_frostedCol = mix(_frostedCol, vec3(0.82, 0.90, 1.02), 0.38);' : ''}
+        ${isBerry ? '_frostedCol = mix(_frostedCol, vec3(0.58, 0.62, 0.78), 0.20);' : ''}
+        ${isPlush ? '_frostedCol = mix(_frostedCol, vec3(0.82, 0.90, 1.02), 0.36);' : ''}
 
         diffuseColor.rgb = mix(diffuseColor.rgb, _frostedCol, _frostAmt);
 
-        // 4. Delicate lingering winter snow dusting on upper-facing surfaces even after thaw (frame_005.jpg charm!)
+        // 4. Snow/frost powder COMPLETELY MELTS TO ZERO when thawed! (1.0 - _thawed)
         float _snowMask = smoothstep(0.38, 0.88, _frNrm.y + (_frN - 0.46) * 0.45);
-        ${isPaper ? '_snowMask *= smoothstep(0.56, 0.84, vFrostWPos.y) * 0.72;' : ''}
-        ${isPlush ? '_snowMask *= 0.26;' : ''}
-        float _snowAmt = _snowMask * ${snowDust.toFixed(3)} * (1.0 - _thawed * 0.42);
-        vec3 _snowCol = mix(vec3(0.84, 0.90, 0.98), vec3(1.0, 0.97, 0.93), _thawed * 0.45);
+        ${isPaper ? '_snowMask *= smoothstep(0.56, 0.84, vFrostWPos.y) * 0.70;' : ''}
+        ${isPlush ? '_snowMask *= 0.24;' : ''}
+        float _snowAmt = _snowMask * ${snowDust.toFixed(3)} * (1.0 - _thawed);
+        vec3 _snowCol = vec3(0.88, 0.93, 1.00);
         diffuseColor.rgb = mix(diffuseColor.rgb, _snowCol, clamp(_snowAmt, 0.0, 0.72));
 
         // 5. Soft velvety Fresnel sheen for plush teddy bears when thawed
         ${isPlush ? `
-        float _velvet = _frFres2 * 0.58 + _frFres3 * 0.22;
+        float _velvet = _frFres2 * 0.56 + _frFres3 * 0.22;
         vec3 _velvetTint = vec3(${rimColor.r.toFixed(3)}, ${rimColor.g.toFixed(3)}, ${rimColor.b.toFixed(3)});
-        diffuseColor.rgb = mix(diffuseColor.rgb, _velvetTint, _velvet * _thawed * 0.32);
+        diffuseColor.rgb = mix(diffuseColor.rgb, _velvetTint, _velvet * _thawed * 0.30);
         ` : ''}`
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        // Frosted surfaces get sparkling crystalline facets; melting boundary glistens wet like dew!
-        roughnessFactor = mix(roughnessFactor, ${isPaper ? '0.46' : isPlush ? '0.68' : '0.32'}, _frostAmt * 0.72);
-        roughnessFactor = mix(roughnessFactor, 0.14, _meltBand * 0.75);
+        // Frosted crystalline facets -> wet dewy glisten along meltfront -> crisp natural material!
+        roughnessFactor = mix(roughnessFactor, ${isPaper ? '0.46' : isPlush ? '0.68' : '0.30'}, _frostAmt * 0.74);
+        roughnessFactor = mix(roughnessFactor, 0.08, _meltBand * 0.85);
         ${isBerry ? 'roughnessFactor = mix(roughnessFactor, 0.12, _thawed);' : ''}`
       )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        // Crystalline sparkle glints on frost & growth front
+        // Subtle crystalline sparkle glints while frozen
         float _glint = smoothstep(0.90, 0.985, _frSpark) * (0.35 + 0.65 * _frFres2);
-        totalEmissiveRadiance += vec3(0.45, 0.72, 1.05) * _glint * _frostAmt * 0.42;
-        // Subtle crisp icy rim glow while growing
-        float _gRim = (1.0 - _growFront) * smoothstep(0.0, 0.99, 1.0 - uFrostGrow * 0.0);
-        totalEmissiveRadiance += vec3(0.55, 0.82, 1.15) * _gRim * 1.15;
-        // Golden warm sun-meltfront halo as "Güneşim Ol" sweeps across the bouquet!
+        totalEmissiveRadiance += vec3(0.45, 0.74, 1.08) * _glint * _frostAmt * 0.44;
+        // Crisp luminous cyan edge while emerging bottom-up
+        float _gRim = (1.0 - _growFront);
+        totalEmissiveRadiance += vec3(0.55, 0.84, 1.22) * _gRim * 1.28;
+        // One-shot silver-blue crystalline shimmer sweep right when frozen bouquet finishes forming
+        if (uFrostSweep > 0.001 && uFrostSweep < 0.999) {
+          float _swBand = exp(-((vFrostWPos.y - uFrostSweep * 1.65) * 7.5) * ((vFrostWPos.y - uFrostSweep * 1.65) * 7.5));
+          float _swEnv = sin(uFrostSweep * 3.14159265);
+          totalEmissiveRadiance += vec3(0.75, 1.08, 1.48) * _swBand * _swEnv * (0.45 + 0.55 * _frFres2) * 0.95;
+        }
+        // Rich golden sun-meltfront sheen sweeping across the bouquet
         float _sunSide = 0.5 + 0.5 * clamp(dot(_frNrm, normalize(uFrostSunDir)), -1.0, 1.0);
-        totalEmissiveRadiance += vec3(1.55, 0.98, 0.42) * _meltBand * (0.52 + 0.62 * _sunSide) * 0.78;
-        // Gentle cold Fresnel edge sheen when frozen
+        totalEmissiveRadiance += vec3(1.65, 1.02, 0.42) * _meltBand * (0.55 + 0.62 * _sunSide) * 0.82;
+        // Delicate cold rim sheen when frozen
         totalEmissiveRadiance += vec3(0.20, 0.34, 0.58) * _frFres3 * _frostAmt * 0.36;
-        ${isPlush ? 'totalEmissiveRadiance += vec3(0.18, 0.14, 0.11) * _frFres3 * _thawed * 0.24;' : ''}`
+        ${isPlush ? 'totalEmissiveRadiance += vec3(0.16, 0.13, 0.10) * _frFres3 * _thawed * 0.20;' : ''}`
       );
   };
   material.needsUpdate = true;

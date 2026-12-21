@@ -2,7 +2,7 @@
 // taller bold kraft pleats, dense solid-core Fibonacci pinecones, feathery fanning spruce twigs, zero bear/orange clipping!).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { injectFrostThaw, mulberry, clamp, lerp, U } from './core.js';
+import { injectFrostThaw, mulberry, clamp, lerp, easeOutCubic, U } from './core.js';
 
 const KNOT_Y = 0.34;
 const DOME_CENTER = new THREE.Vector3(0, 1.04, 0);
@@ -414,77 +414,243 @@ function buildPineCone(scaleMat, coreMat, radius = 0.056, height = 0.116) {
   return grp;
 }
 
-/** 9. Warm golden fairy light HDR glow dots nestled inside the kokina bouquet */
-function buildFairyLights(bearPockets) {
+/** 9. Real 3D Copper Fairy-Light Wire + 56 Miniature Glass Teardrop LED Bulbs + 56 Synchronized HDR Halo Points (4 Channels!) */
+function buildFairyLightString(bearPockets) {
+  const grp = new THREE.Group();
+  grp.name = 'FairyLightString';
   const rand = mulberry(9431);
-  const count = 46;
-  const positions = new Float32Array(count * 3);
-  const phases = new Float32Array(count);
-  let placed = 0, guard = 0;
-  while (placed < count && guard < 900) {
-    guard++;
-    const u = rand() * Math.PI * 2;
-    const el = lerp(-0.24, 1.32, rand());
-    const r = 0.27 + rand() * 0.12;
-    const pt = new THREE.Vector3(
-      Math.cos(el) * Math.sin(u) * r,
-      DOME_CENTER.y + Math.sin(el) * r * 1.06,
-      Math.cos(el) * Math.cos(u) * r
-    );
-    if (pt.y < 0.76 || pt.y > 1.44) continue;
-    if (insideBearPocket(pt, bearPockets, -0.005, false)) continue;
-    positions[placed * 3] = pt.x;
-    positions[placed * 3 + 1] = pt.y;
-    positions[placed * 3 + 2] = pt.z;
-    phases[placed] = rand() * Math.PI * 2;
-    placed++;
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
 
-  const mat = new THREE.ShaderMaterial({
+  // Build an organic 360° helical garland wire weaving snugly around the kokina bouquet crown!
+  const wirePts = [];
+  const totalBulbSlots = 56;
+  const turns = 3.25;
+  const pathSamples = 140;
+  for (let i = 0; i <= pathSamples; i++) {
+    const t = i / pathSamples;
+    const angle = t * Math.PI * 2.0 * turns + 0.35;
+    const y = lerp(0.84, 1.38, t) + Math.sin(angle * 2.0) * 0.028;
+    // Dome profile radius matching bouquet outer berry surface
+    const relY = clamp((y - DOME_CENTER.y) / 0.39, -0.85, 0.96);
+    let r = Math.sqrt(Math.max(0.08, 1.0 - relY * relY * 0.80)) * 0.378 + Math.sin(t * 27.0) * 0.012;
+    const pt = new THREE.Vector3(Math.sin(angle) * r, y, Math.cos(angle) * r);
+
+    // Tuck the wire cleanly *behind* plush bear bodies/shoulders so it NEVER crosses any face, eye, forehead, or bow!
+    let tuckedBehindBear = false;
+    for (const bp of bearPockets) {
+      const d = pt.distanceTo(bp.pos);
+      if (d < 0.215) {
+        tuckedBehindBear = true;
+        break;
+      }
+      const toPt = pt.clone().sub(bp.pos);
+      const along = toPt.dot(bp.fwd);
+      if (along > -0.05 && along < 0.22 && toPt.length() < 0.235) {
+        tuckedBehindBear = true;
+        break;
+      }
+    }
+    if (tuckedBehindBear) {
+      pt.x *= 0.62;
+      pt.z *= 0.62;
+    }
+    wirePts.push(pt);
+  }
+  const wireCurve = new THREE.CatmullRomCurve3(wirePts);
+
+  // Ultra-delicate foliage-toned micro wire that freezes seamlessly with the bouquet!
+  const wireGeo = new THREE.TubeGeometry(wireCurve, 180, 0.0014, 5, false);
+  const wireMat = injectFrostThaw(new THREE.MeshStandardMaterial({
+    color: 0x263222,
+    metalness: 0.55,
+    roughness: 0.50,
+  }), { snowDust: 0.14, frostStrength: 0.96, cacheKey: 'bk_wire_v2' });
+  const wireMesh = new THREE.Mesh(wireGeo, wireMat);
+  grp.add(wireMesh);
+
+  // 56 wire-mounted bulbs + 26 curated front-crown berry-tucked LED bulbs (zero bear face overlap, matches back sparkle!)
+  const extraBulbSpots = [
+    [-0.02, 1.34, 0.18], [0.09, 1.30, 0.20], [-0.14, 1.30, 0.17], [0.22, 1.24, 0.16],
+    [-0.24, 1.22, 0.12], [0.04, 1.21, 0.29], [-0.04, 1.13, 0.34], [0.03, 1.03, 0.36],
+    [0.14, 1.14, 0.29], [-0.19, 0.96, 0.28], [0.28, 1.07, 0.21], [-0.07, 0.86, 0.34],
+    [0.11, 0.84, 0.36], [-0.28, 1.10, 0.22], [0.29, 0.92, 0.24], [0.01, 1.39, 0.07],
+    [-0.12, 1.36, 0.08], [0.14, 1.34, 0.06], [0.07, 1.09, 0.34], [-0.03, 1.26, 0.25],
+    [0.24, 1.16, 0.22], [-0.20, 0.84, 0.29], [0.33, 1.01, 0.13], [-0.30, 1.18, 0.08],
+    [0.02, 0.95, 0.36], [-0.14, 0.91, 0.32],
+  ];
+  const totalSlots = totalBulbSlots + extraBulbSpots.length;
+  const bulbGeo = new THREE.SphereGeometry(0.0086, 10, 8);
+  bulbGeo.scale(0.84, 1.30, 0.84);
+  const chanArr = new Float32Array(totalSlots);
+  const seedArr = new Float32Array(totalSlots);
+  const haloPos = new Float32Array(totalSlots * 3);
+
+  const dummy = new THREE.Object3D();
+  const bulbMatrices = [];
+  for (let i = 0; i < totalBulbSlots; i++) {
+    const t = (i + 0.5) / totalBulbSlots;
+    const p = wireCurve.getPointAt(t);
+    const tangent = wireCurve.getTangentAt(t);
+    const outward = p.clone().sub(DOME_CENTER).normalize();
+    const bPos = p.clone().addScaledVector(outward, 0.012);
+    bPos.y -= 0.004;
+
+    const hidden = bearPockets.some((bp) => bPos.distanceTo(bp.pos) < 0.155);
+    chanArr[i] = i % 4;
+    seedArr[i] = rand();
+
+    haloPos[i * 3] = bPos.x;
+    haloPos[i * 3 + 1] = bPos.y;
+    haloPos[i * 3 + 2] = bPos.z;
+
+    dummy.position.copy(bPos);
+    dummy.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), outward.clone().addScaledVector(tangent, 0.25).normalize());
+    dummy.scale.setScalar(hidden ? 0.001 : (0.86 + rand() * 0.26));
+    dummy.updateMatrix();
+    bulbMatrices.push(dummy.matrix.clone());
+  }
+
+  extraBulbSpots.forEach(([ex, ey, ez], k) => {
+    const idx = totalBulbSlots + k;
+    const bPos = new THREE.Vector3(ex, ey, ez);
+    const blocked = insideBearPocket(bPos, bearPockets, 0.005, true);
+    const outward = bPos.clone().sub(DOME_CENTER).normalize();
+    chanArr[idx] = k % 4;
+    seedArr[idx] = rand();
+
+    haloPos[idx * 3] = bPos.x;
+    haloPos[idx * 3 + 1] = bPos.y;
+    haloPos[idx * 3 + 2] = bPos.z;
+
+    dummy.position.copy(bPos);
+    dummy.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), outward);
+    dummy.scale.setScalar(blocked ? 0.001 : (0.90 + rand() * 0.24));
+    dummy.updateMatrix();
+    bulbMatrices.push(dummy.matrix.clone());
+  });
+
+  bulbGeo.setAttribute('aChan', new THREE.InstancedBufferAttribute(chanArr, 1));
+  bulbGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seedArr, 1));
+
+  // Metal-safe 3D glass bulb shader: frosted silver when frozen, near-invisible glossy bead when OFF, warm twinkling filament when ON!
+  const bulbMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uLedCh: U.uLedCh,
+      uLedMode: U.uLedMode,
+      uTime: U.uTime,
+      uGrow: U.uGrow,
+      uThaw: U.uThaw,
+    },
+    vertexShader: /* glsl */`
+      attribute float aChan;
+      attribute float aSeed;
+      uniform float uGrow;
+      varying float vCh;
+      varying float vSeed;
+      varying vec3 vNormalV;
+      varying vec3 vViewV;
+      varying float vVis;
+      void main() {
+        vCh = aChan;
+        vSeed = aSeed;
+        vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
+        float hNorm = clamp(wp.y / 1.48, 0.0, 1.0);
+        vVis = smoothstep(hNorm - 0.06, hNorm + 0.06, uGrow * 1.15);
+        vec4 mv = viewMatrix * wp;
+        vViewV = normalize(-mv.xyz);
+        vNormalV = normalize(mat3(viewMatrix) * mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: /* glsl */`
+      uniform vec4 uLedCh;
+      uniform float uLedMode, uTime, uThaw;
+      varying float vCh, vSeed, vVis;
+      varying vec3 vNormalV, vViewV;
+      void main() {
+        if (vVis < 0.05) discard;
+        float lvl = uLedCh.x;
+        if (vCh > 0.5 && vCh < 1.5) lvl = uLedCh.y;
+        else if (vCh > 1.5 && vCh < 2.5) lvl = uLedCh.z;
+        else if (vCh > 2.5) lvl = uLedCh.w;
+
+        float ndv = clamp(abs(dot(normalize(vNormalV), normalize(vViewV))), 0.0, 1.0);
+        float fres = pow(max(1.0 - ndv, 0.0), 3.0);
+        vec3 frozenGlass = vec3(0.42, 0.56, 0.78) + vec3(0.45, 0.62, 0.88) * fres;
+        vec3 warmGlassOff = vec3(0.05, 0.06, 0.04) + vec3(0.16, 0.14, 0.11) * fres;
+        vec3 glassOff = mix(frozenGlass, warmGlassOff, uThaw);
+
+        // Warm champagne gold (ch 0,2) & cozy amber gold (ch 1,3) for lively festive shimmer
+        vec3 warmA = vec3(3.15, 2.08, 0.76);
+        vec3 warmB = vec3(3.25, 2.48, 1.24);
+        vec3 litCol = mix(warmA, warmB, (vCh < 0.5 || (vCh > 1.5 && vCh < 2.5)) ? 0.78 : 0.18);
+        float breath = 0.94 + 0.06 * sin(uTime * 2.2 + vSeed * 18.0);
+        vec3 col = mix(glassOff, litCol * breath * (0.68 + 0.62 * ndv), clamp(lvl, 0.0, 1.0));
+        gl_FragColor = vec4(col, 1.0);
+      }`,
+  });
+
+  const bulbMesh = new THREE.InstancedMesh(bulbGeo, bulbMat, totalSlots);
+  bulbMatrices.forEach((m, i) => bulbMesh.setMatrixAt(i, m));
+  bulbMesh.instanceMatrix.needsUpdate = true;
+  grp.add(bulbMesh);
+
+  // 56 Synchronized Additive HDR Bokeh Halos directly over each bulb!
+  const haloGeo = new THREE.BufferGeometry();
+  haloGeo.setAttribute('position', new THREE.BufferAttribute(haloPos, 3));
+  haloGeo.setAttribute('aChan', new THREE.BufferAttribute(chanArr, 1));
+  haloGeo.setAttribute('aSeed', new THREE.BufferAttribute(seedArr, 1));
+
+  const haloMat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     uniforms: {
+      uLedCh: U.uLedCh,
       uTime: U.uTime,
-      uGrow: U.uGrow,
-      uThaw: U.uThaw,
       uPr: { value: 1.0 },
+      uGrow: U.uGrow,
     },
     vertexShader: /* glsl */`
-      attribute float aPhase;
-      uniform float uTime, uGrow, uThaw, uPr;
+      attribute float aChan;
+      attribute float aSeed;
+      uniform vec4 uLedCh;
+      uniform float uTime, uPr, uGrow;
       varying float vBright;
+      varying float vSeed;
       void main() {
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        float pulse = 0.74 + 0.26 * sin(uTime * 2.1 + aPhase * 3.1);
+        float lvl = uLedCh.x;
+        if (aChan > 0.5 && aChan < 1.5) lvl = uLedCh.y;
+        else if (aChan > 1.5 && aChan < 2.5) lvl = uLedCh.z;
+        else if (aChan > 2.5) lvl = uLedCh.w;
+
         float hNorm = clamp(position.y / 1.48, 0.0, 1.0);
-        float gVis = smoothstep(hNorm - 0.05, hNorm + 0.05, uGrow * 1.12);
-        vBright = pulse * gVis;
-        float sz = mix(9.0, 19.0, uThaw) * uPr;
-        gl_PointSize = clamp(sz / max(-mv.z, 0.5), 2.5, 36.0);
+        float gVis = smoothstep(hNorm - 0.05, hNorm + 0.05, uGrow * 1.15);
+        float twinkle = 0.92 + 0.08 * sin(uTime * 2.8 + aSeed * 15.0);
+        vBright = lvl * gVis * twinkle;
+        vSeed = aSeed;
+        float sz = mix(4.0, 42.0, clamp(vBright, 0.0, 1.0)) * uPr;
+        gl_PointSize = clamp(sz / max(-mv.z, 0.5), 0.0, 56.0);
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: /* glsl */`
-      uniform float uThaw;
-      varying float vBright;
+      varying float vBright, vSeed;
       void main() {
+        if (vBright < 0.02) discard;
         float d = length(gl_PointCoord - 0.5) * 2.0;
         if (d > 1.0) discard;
-        float core = exp(-d * d * 10.0);
-        float halo = exp(-d * d * 2.8) * 0.42;
-        vec3 colCold = vec3(0.55, 0.80, 1.25) * 0.38;
-        vec3 colWarm = vec3(2.45, 1.62, 0.62);
-        vec3 col = mix(colCold, colWarm, uThaw) * (core + halo) * vBright;
-        gl_FragColor = vec4(col, (core + halo) * vBright);
+        float core = exp(-d * d * 10.5);
+        float halo = exp(-d * d * 2.4) * 0.58;
+        vec3 col = mix(vec3(2.95, 1.82, 0.54), vec3(3.30, 2.38, 1.08), vSeed);
+        float a = (core + halo) * vBright;
+        gl_FragColor = vec4(col * a, a);
       }`,
   });
 
-  const pts = new THREE.Points(geo, mat);
-  pts.renderOrder = 4;
-  return { points: pts, mat };
+  const halos = new THREE.Points(haloGeo, haloMat);
+  halos.renderOrder = 4;
+  grp.add(halos);
+
+  return { group: grp, wireMesh, haloMat };
 }
 
 export function buildBouquet(textures, bearPockets = []) {
@@ -550,11 +716,15 @@ export function buildBouquet(textures, bearPockets = []) {
     color: 0x26140c, roughness: 0.94,
   }), { snowDust: 0.05, frostStrength: 0.96, cacheKey: 'bk_pine_core_v2' });
 
-  // ---- Structural Layers ----
-  group.add(buildStems(stemMat));
-  group.add(buildRibbon(ribbonMat));
-  group.add(buildKraftCone(kraftMat));
-  group.add(buildTissueLiner(tissueMat));
+  // ---- Structural Layers (stored for choreographed fan-open emergence!) ----
+  const stemsMesh = buildStems(stemMat);
+  const ribbonObj = buildRibbon(ribbonMat);
+  const kraftMesh = buildKraftCone(kraftMat);
+  const tissueMesh = buildTissueLiner(tissueMat);
+  group.add(stemsMesh);
+  group.add(ribbonObj);
+  group.add(kraftMesh);
+  group.add(tissueMesh);
 
   // Deep shadowed inner core (strictly smaller than foliage/berries so no smooth sphere ever shows!)
   const innerCore = new THREE.Mesh(new THREE.SphereGeometry(0.195, 24, 18), coreMat);
@@ -767,12 +937,21 @@ export function buildBouquet(textures, bearPockets = []) {
   fallenMesh.instanceMatrix.needsUpdate = true;
   group.add(fallenMesh);
 
-  // ---- 46 Warm Golden Fairy Lights inside the bouquet ----
-  const fairy = buildFairyLights(bearPockets);
-  group.add(fairy.points);
+  // ---- Real 3D Fairy Light String (copper wire + 56 glass teardrop bulbs + 56 HDR halos, 4 channels!) ----
+  const fairy = buildFairyLightString(bearPockets);
+  group.add(fairy.group);
 
-  function update(T, pixelRatio) {
-    fairy.mat.uniforms.uPr.value = pixelRatio;
+  function update(T, pixelRatio, growT = 1.0) {
+    fairy.haloMat.uniforms.uPr.value = pixelRatio;
+
+    // Choreographed florist fan-opening animation during initial formation (growT: 0 -> 1)
+    const paperOpen = easeOutCubic(clamp((growT - 0.14) / 0.56, 0, 1));
+    const fanXZ = lerp(0.76, 1.0, paperOpen);
+    kraftMesh.scale.set(fanXZ, 1.0, fanXZ);
+    tissueMesh.scale.set(lerp(0.80, 1.0, paperOpen), 1.0, lerp(0.80, 1.0, paperOpen));
+
+    const bowPop = easeOutCubic(clamp((growT - 0.10) / 0.34, 0, 1));
+    ribbonObj.scale.setScalar(lerp(0.72, 1.0, bowPop));
   }
 
   return { group, fallenMesh, update };

@@ -1,4 +1,4 @@
-// main.js — Standalone Mobile & Desktop Build for "Elif Aşkıma — Güneşim Ol" 360° Kokina & Plush Bears (three.js r187).
+// main.js — v3 Standalone Mobile & Desktop Build for "Güneşim Ol" (three.js r187).
 // Hardened for iOS Safari (Apple Metal), Android Chrome, WhatsApp/Instagram in-app browsers & Desktop.
 import * as THREE from 'three';
 import { motorKur, kip, Q } from './motor.js';
@@ -13,11 +13,10 @@ import { createKokinaAudio } from './audio.js';
 const DEMO_CYCLE = 18.0;
 const DEBUG = Q.has('debug');
 const NOBLOOM = Q.has('nobloom');
-const NOTEXT = Q.has('notext');
 const SHOWUI = Q.has('showui');
+const LED_PARAM = Q.has('led') ? clamp(parseInt(Q.get('led'), 10) || 0, 0, 2) : null;
 const ORBIT_DEG = Q.has('orbit') ? parseFloat(Q.get('orbit')) || 0 : null;
 
-// ---- Mobile Capability & Safe WebGL2 Post Detection ----
 const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
   (navigator.maxTouchPoints > 1 && Math.min(innerWidth, innerHeight) < 920);
 const maxPr = isMobile ? 1.35 : 1.5;
@@ -40,7 +39,6 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.info.autoReset = false;
 document.body.appendChild(renderer.domElement);
 
-// ---- Scene & Dynamic Cold-Winter -> Golden-Sun Lighting Rig ----
 const sahne = new THREE.Scene();
 sahne.background = new THREE.Color(0x03050d);
 
@@ -71,8 +69,8 @@ const fillLight = new THREE.DirectionalLight(0x9db4dc, 0.55);
 fillLight.position.set(-1.6, 0.4, 2.4);
 sahne.add(fillLight);
 
-const fairyPoint = new THREE.PointLight(0xffcf8a, 0.0, 3.6, 2.0);
-fairyPoint.position.set(0.0, 1.18, 0.62);
+const fairyPoint = new THREE.PointLight(0xffcf8a, 0.0, 3.8, 2.0);
+fairyPoint.position.set(0.0, 1.18, 0.66);
 sahne.add(fairyPoint);
 
 const backFill = new THREE.DirectionalLight(0xffe1c2, 0.44);
@@ -104,17 +102,17 @@ sahne.add(heroGroup);
 
 const stage = buildIceStage(sahne, textures);
 
-bears.update(1.0, 12.0, 1.0);
+bears.update(1.0, 12.0, 1.0, 0);
+bouquet.update(12.0, 1.0, 1.0);
 U.uGrow.value = 1.0;
 U.uThaw.value = 1.0;
 
-// Mobile samples: 0 avoids iOS Safari multisampled FBO driver bugs; desktop keeps MSAAx4!
 const post = usePost ? new KokinaPost(renderer, sahne, kamera, { samples: isMobile ? 0 : 4 }) : null;
 if (post) post.nobloom = NOBLOOM;
 
-const dedEl = document.getElementById('dedication');
 const sunWrapEl = document.getElementById('sunCtaWrap');
 const sunBtnEl = document.getElementById('btnSun');
+const ledBtnEl = document.getElementById('btnLed');
 const hintEl = document.getElementById('orbitHint');
 const hudEl = document.getElementById('hud');
 const btnAudio = document.getElementById('btnAudio');
@@ -129,7 +127,9 @@ let replayStartT = 0;
 let lastRawT = 0;
 let thawVal = 0.0;
 let thawGoal = 0.0;
+let ledMode = LED_PARAM ?? 0;
 let hasDragged = false;
+let visibleIceCount = 16;
 
 function startAudioSync() {
   if (audioCtrl) {
@@ -146,7 +146,20 @@ function startAudioSync() {
   return true;
 }
 
-// ---- UNLIMITED 360° Orbit + Pinch / Wheel Zoom ----
+function computeDeterministicHolidayBeat(T) {
+  const stepPeriod = 0.25;
+  const sIdx = Math.floor(T / stepPeriod);
+  const age = T - sIdx * stepPeriod;
+  const activeCh = ((sIdx % 4) + 4) % 4;
+  const env = Math.exp(-age * 4.5);
+  const channels = [0, 0, 0, 0];
+  channels[activeCh] = clamp(env * 1.0, 0.08, 1.0);
+  channels[(activeCh + 2) % 4] = clamp(env * 0.42 + 0.08, 0.08, 1.0);
+  channels[(activeCh + 1) % 4] = 0.08;
+  channels[(activeCh + 3) % 4] = 0.08;
+  return { beatPulse: clamp(env * 0.9, 0, 1), channels };
+}
+
 const orbit = {
   yaw: 0,
   yawTarget: 0,
@@ -175,6 +188,33 @@ addEventListener('resize', () => {
   if (!hasDragged) orbit.distTarget = getBaseDistance();
 });
 
+function updateButtonsUI() {
+  if (sunBtnEl) {
+    if (thawGoal > 0.5) {
+      sunBtnEl.classList.add('warm');
+      sunBtnEl.textContent = '❄ Tekrar Dondur';
+    } else {
+      sunBtnEl.classList.remove('warm');
+      sunBtnEl.textContent = '☀ Güneşim Ol';
+    }
+  }
+  if (ledBtnEl) {
+    const unlocked = thawVal >= 0.92 && (!isCaptureMode || SHOWUI);
+    ledBtnEl.disabled = !unlocked;
+    ledBtnEl.classList.toggle('hidden-cta', !unlocked);
+    ledBtnEl.classList.remove('mode-rhythm', 'mode-steady');
+    if (ledMode === 1) {
+      ledBtnEl.classList.add('mode-rhythm');
+      ledBtnEl.textContent = '♫ Ritim · Sabit Yap';
+    } else if (ledMode === 2) {
+      ledBtnEl.classList.add('mode-steady');
+      ledBtnEl.textContent = '💡 Sabit · Kapat';
+    } else {
+      ledBtnEl.textContent = '✨ Işıkları Yak';
+    }
+  }
+}
+
 if (!isCaptureMode) {
   const el = renderer.domElement;
   el.addEventListener('pointerdown', (e) => {
@@ -198,7 +238,7 @@ if (!isCaptureMode) {
 
     if (orbit.pointers.size === 1) {
       const sens = 2.0 * Math.PI / Math.max(Math.min(innerWidth, innerHeight) * 1.15, 280);
-      orbit.yawTarget -= dx * sens; // Unlimited 360°!
+      orbit.yawTarget -= dx * sens;
       orbit.velYaw = -dx * sens;
       orbit.pitchTarget = clamp(orbit.pitchTarget + dy * sens * 0.65, -0.18, 1.05);
       if (Math.abs(dx) + Math.abs(dy) > 3) hasDragged = true;
@@ -230,8 +270,25 @@ if (!isCaptureMode) {
     e.stopPropagation();
     startAudioSync();
     thawGoal = thawGoal < 0.5 ? 1.0 : 0.0;
-    if (audioCtrl) audioCtrl.triggerThaw(thawGoal > 0.5);
-    updateSunButtonVisual();
+    if (thawGoal < 0.5) {
+      ledMode = 0;
+      if (audioCtrl) audioCtrl.triggerThaw(false);
+    } else {
+      if (audioCtrl) audioCtrl.triggerThaw(true);
+    }
+    updateButtonsUI();
+  });
+
+  ledBtnEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (thawVal < 0.92) return;
+    startAudioSync();
+    ledMode = (ledMode + 1) % 3;
+    if (audioCtrl) {
+      if (ledMode === 1) audioCtrl.setMode('holiday');
+      else audioCtrl.setMode('warm');
+    }
+    updateButtonsUI();
   });
 
   btnAudio.addEventListener('click', (e) => {
@@ -241,7 +298,8 @@ if (!isCaptureMode) {
       const m = audioCtrl.toggleMute();
       btnAudio.textContent = m ? '♪ Müzik' : '♫ Müzik Açık';
     } else if (justStarted && audioCtrl) {
-      audioCtrl.triggerThaw(thawGoal > 0.5);
+      if (ledMode === 1) audioCtrl.setMode('holiday');
+      else audioCtrl.triggerThaw(thawGoal > 0.5);
     }
   });
 
@@ -250,54 +308,54 @@ if (!isCaptureMode) {
     replayStartT = lastRawT;
     thawGoal = 0.0;
     thawVal = 0.0;
+    ledMode = 0;
     orbit.yawTarget = 0;
     orbit.pitchTarget = 0.14;
     orbit.distTarget = getBaseDistance();
     if (audioCtrl) audioCtrl.triggerThaw(false);
-    updateSunButtonVisual();
+    updateButtonsUI();
   });
 
   addEventListener('keydown', (e) => {
     if (e.key === 'r' || e.key === 'R') btnReplay.click();
     if (e.key === 'm' || e.key === 'M') btnAudio.click();
     if (e.key === ' ') { e.preventDefault(); sunBtnEl.click(); }
+    if ((e.key === 'l' || e.key === 'L') && thawVal >= 0.92) ledBtnEl.click();
   });
 }
 
-function updateSunButtonVisual() {
-  if (!sunBtnEl) return;
-  if (thawGoal > 0.5) {
-    sunBtnEl.classList.add('warm');
-    sunBtnEl.textContent = '❄ Tekrar Dondur';
-  } else {
-    sunBtnEl.classList.remove('warm');
-    sunBtnEl.textContent = '☀ Güneşim Ol';
-  }
-}
-
-window.__kokinaState = () => ({ thawVal, thawGoal, yaw: orbit.yaw, grow: U.uGrow.value });
+window.__kokinaState = () => ({
+  thawVal,
+  thawGoal,
+  ledMode,
+  ledEnabled: thawVal >= 0.92,
+  ledCh: [U.uLedCh.value.x, U.uLedCh.value.y, U.uLedCh.value.z, U.uLedCh.value.w].map((v) => Number(v.toFixed(3))),
+  yaw: orbit.yaw,
+  grow: U.uGrow.value,
+  visibleIceCount,
+});
 
 const LOOK_CENTER = new THREE.Vector3(0, 0.80, 0);
 const tmpVec = new THREE.Vector3();
 let prevTickT = performance.now() / 1000;
 
-function applyLighting(thaw) {
+function applyLighting(thaw, ledGlow) {
   hemi.color.copy(cHemiSkyCold).lerp(cHemiSkyWarm, thaw);
   hemi.groundColor.copy(cHemiGndCold).lerp(cHemiGndWarm, thaw);
-  hemi.intensity = lerp(0.68, 0.90, thaw);
+  hemi.intensity = lerp(0.68, 0.88, thaw);
 
   keyLight.color.copy(cKeyCold).lerp(cKeyWarm, thaw);
-  keyLight.intensity = lerp(1.95, 2.38, thaw);
+  keyLight.intensity = lerp(1.95, 2.34, thaw);
   tmpVec.copy(KEY_DIR).lerp(SUN_DIR, thaw).normalize().multiplyScalar(3.6);
   keyLight.position.copy(tmpVec);
 
   rimLight.color.copy(cRimCold).lerp(cRimWarm, thaw);
-  rimLight.intensity = lerp(1.55, 0.80, thaw);
+  rimLight.intensity = lerp(1.55, 0.82, thaw);
 
   fillLight.color.copy(cFillCold).lerp(cFillWarm, thaw);
   fillLight.intensity = lerp(0.56, 0.62, thaw);
 
-  fairyPoint.intensity = lerp(0.0, 0.42, smooth(0.18, 0.95, thaw));
+  fairyPoint.intensity = lerp(0.0, 0.56, ledGlow * smooth(0.65, 1.0, thaw));
   backFill.intensity = lerp(0.40, 0.34, thaw);
 }
 
@@ -315,7 +373,7 @@ function sonra(T) {
     }
     L.sort((a, b) => a - b);
     const avg = L.reduce((a, b) => a + b, 0) / L.length;
-    console.warn(`[durum] T=${T.toFixed(2)} thaw=${U.uThaw.value.toFixed(2)} ort=${avg.toFixed(3)} p1=${L[41].toFixed(3)} cagri=${renderer.info.render.calls}`);
+    console.warn(`[durum] T=${T.toFixed(2)} thaw=${U.uThaw.value.toFixed(2)} ice=${visibleIceCount} led=${ledMode} ort=${avg.toFixed(3)} p1=${L[41].toFixed(3)} cagri=${renderer.info.render.calls}`);
     nextDebugT = performance.now() / 1000 + 2.0;
   }
   renderer.info.reset();
@@ -347,11 +405,13 @@ motorKur({
       stage.crystals.group.visible = false;
       curYaw = 0; curPitch = 0.14; curDist = 2.4;
     } else if (isCaptureMode) {
-      crystalGrowT = clamp(T / 1.4, 0, 1);
-      growT = smoother(0.55, 4.0, T);
-      thawVal = smoother(6.0, 9.6, T);
+      crystalGrowT = clamp(T / 1.5, 0, 1);
+      growT = smoother(0.55, 4.2, T);
+      thawVal = smoother(6.0, 9.8, T);
       thawGoal = thawVal > 0.5 ? 1.0 : 0.0;
       stage.crystals.group.visible = true;
+      if (LED_PARAM !== null) ledMode = thawVal >= 0.92 ? LED_PARAM : 0;
+      else if (kip.demo) ledMode = thawVal >= 0.95 ? 1 : 0;
 
       const baseD = getBaseDistance();
       if (ORBIT_DEG !== null) {
@@ -359,22 +419,26 @@ motorKur({
         curPitch = 0.14;
         curDist = baseD;
       } else if (kip.demo) {
-        const spin = smooth(9.2, 17.6, T) * Math.PI * 2.0;
-        const earlySway = Math.sin(T * 0.45) * 0.12 * (1.0 - smooth(8.5, 10.0, T));
+        const spin = smooth(9.6, 17.6, T) * Math.PI * 2.0;
+        const earlySway = Math.sin(T * 0.45) * 0.10 * (1.0 - smooth(8.8, 10.2, T));
         curYaw = spin + earlySway;
         curPitch = lerp(0.10, 0.22, smooth(8.0, 14.0, T)) - 0.08 * smooth(14.0, 17.6, T);
         curDist = lerp(baseD * 1.02, baseD * 0.94, smooth(2.0, 8.0, T));
       } else {
-        curYaw = Math.sin(T * 0.35) * 0.04;
+        curYaw = Math.sin(T * 0.35) * 0.03;
         curPitch = 0.14;
         curDist = baseD;
       }
       fade = kip.demo ? Math.min(smooth(0.0, 0.55, T), 1.0 - smooth(DEMO_CYCLE - 0.65, DEMO_CYCLE, T)) : 1.0;
     } else {
-      crystalGrowT = clamp(T / 1.4, 0, 1);
-      growT = smoother(0.55, 3.85, T);
-      const speed = thawGoal > thawVal ? dt / 3.2 : dt / 2.2;
+      crystalGrowT = clamp(T / 1.5, 0, 1);
+      growT = smoother(0.55, 4.1, T);
+      const speed = thawGoal > thawVal ? dt / 3.6 : dt / 2.2;
       thawVal = clamp(thawVal + Math.sign(thawGoal - thawVal) * Math.min(Math.abs(thawGoal - thawVal), speed), 0, 1);
+      if (thawVal < 0.90 && ledMode !== 0) {
+        ledMode = 0;
+        if (audioCtrl && thawGoal < 0.5) audioCtrl.setMode('frost');
+      }
 
       if (!orbit.dragging) {
         orbit.yawTarget += orbit.velYaw * 0.90;
@@ -394,15 +458,39 @@ motorKur({
     }
 
     const easedThaw = thawVal * thawVal * (3.0 - 2.0 * thawVal);
+
+    const sweep = clamp((T - 3.65) / 1.15, 0, 1);
+    U.uFrostSweep.value = thawVal < 0.05 ? sweep : 0.0;
+
+    let beatPulse = 0;
+    let ch = [0, 0, 0, 0];
+    if (thawVal >= 0.92) {
+      if (ledMode === 1) {
+        const b = (!isCaptureMode && audioCtrl && audioCtrl.getMode() === 'holiday' && !audioCtrl.isMuted())
+          ? audioCtrl.getBeatState()
+          : computeDeterministicHolidayBeat(T);
+        beatPulse = b.beatPulse;
+        ch = b.channels;
+      } else if (ledMode === 2) {
+        const gentle = 0.96 + 0.04 * Math.sin(T * 1.6);
+        ch = [gentle, gentle, gentle, gentle];
+      }
+    }
+    U.uLedCh.value.set(ch[0], ch[1], ch[2], ch[3]);
+    U.uLedMode.value = thawVal >= 0.92 ? ledMode : 0;
+    U.uBeat.value = beatPulse;
+    const ledAvg = (ch[0] + ch[1] + ch[2] + ch[3]) * 0.25;
+    U.uLedGlow.value = ledAvg;
+
     U.uTime.value = T;
     U.uGrow.value = growT;
     U.uThaw.value = easedThaw;
     U.uSunGlow.value = easedThaw;
 
-    applyLighting(easedThaw);
-    bears.update(growT, T, easedThaw);
-    bouquet.update(T, pr);
-    stage.update(crystalGrowT, easedThaw, pr);
+    applyLighting(easedThaw, ledAvg);
+    bears.update(growT, T, easedThaw, beatPulse);
+    bouquet.update(T, pr, growT);
+    visibleIceCount = stage.update(crystalGrowT, easedThaw, pr);
 
     heroGroup.rotation.z = Math.sin(T * 0.48) * 0.008;
 
@@ -423,18 +511,8 @@ motorKur({
         thaw: easedThaw,
         fade,
         exposure: lerp(0.99, 1.03, easedThaw),
-        bloomAdd: lerp(0.32, 0.34, easedThaw),
+        bloomAdd: lerp(0.32, 0.36 + ledAvg * 0.14, easedThaw),
       });
-    }
-
-    if (dedEl) {
-      if (kip.masa || NOTEXT) {
-        dedEl.style.opacity = '0';
-      } else {
-        const rev = smooth(0.28, 0.92, easedThaw) * (kip.demo ? 1.0 - smooth(DEMO_CYCLE - 0.65, DEMO_CYCLE, T) : 1.0);
-        dedEl.style.opacity = rev.toFixed(4);
-        dedEl.style.transform = `translateY(${((1 - rev) * 14).toFixed(2)}px)`;
-      }
     }
 
     if (sunWrapEl) {
@@ -442,17 +520,17 @@ motorKur({
         sunWrapEl.style.opacity = '0';
         sunWrapEl.style.pointerEvents = 'none';
       } else {
-        const ctaRev = SHOWUI ? 1.0 : smooth(3.15, 3.85, T);
+        const ctaRev = SHOWUI ? 1.0 : smooth(3.65, 4.35, T);
         sunWrapEl.style.opacity = ctaRev.toFixed(4);
         sunWrapEl.style.pointerEvents = ctaRev > 0.2 ? 'auto' : 'none';
         sunWrapEl.style.transform = `translateX(-50%) translateY(${((1 - ctaRev) * 16).toFixed(2)}px)`;
-        updateSunButtonVisual();
+        updateButtonsUI();
       }
     }
 
     if (hintEl) {
       const hintVis = (!isCaptureMode || SHOWUI) && !kip.masa && !hasDragged
-        ? (SHOWUI ? 0.85 : smooth(3.4, 4.1, T) * (1.0 - smooth(12.0, 14.0, T)))
+        ? (SHOWUI ? 0.85 : smooth(3.9, 4.5, T) * (1.0 - smooth(13.0, 15.0, T)))
         : 0.0;
       hintEl.style.opacity = hintVis.toFixed(3);
     }

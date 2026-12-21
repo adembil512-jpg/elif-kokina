@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#03050d" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="description" content="Elif Aşkıma — Güneşim Ol. 360° dönen, donup çözülen kokina ve peluş ayıcık buketi." />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Elif Aşkıma — Güneşim Ol" />
+  <meta property="og:description" content="Senin için donmuş kokina ve peluş ayıcık buketi… Güneşim Ol'a dokun ve buzu çöz." />
+  <meta property="og:image" content="https://adembil512-jpg.github.io/elif-kokina/preview.png" />
+  <meta property="og:image:width" content="720" />
+  <meta property="og:image:height" content="1280" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Elif Aşkıma — Güneşim Ol" />
+  <meta name="twitter:image" content="https://adembil512-jpg.github.io/elif-kokina/preview.png" />
+  <title>Elif Aşkıma — Güneşim Ol</title>
+  <script type="importmap">
+  { "imports": {
+    "three": "./vendor/three/three.module.js",
+    "three/addons/utils/BufferGeometryUtils.js": "./vendor/three/BufferGeometryUtils.js"
+  } }
+  </script>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0;
+      width: 100%; height: 100%; height: 100dvh;
+      overflow: hidden; background: #03050d;
+      font-family: Georgia, "Palatino Linotype", "Book Antiqua", Palatino, serif;
+      user-select: none; -webkit-user-select: none;
+    }
+    canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+    canvas:active { cursor: grabbing; }
+
+    #dedication {
+      position: fixed;
+      top: max(2.8vh, calc(12px + env(safe-area-inset-top)));
+      left: 0; right: 0;
+      display: flex; flex-direction: column; align-items: center;
+      pointer-events: none;
+      z-index: 10;
+      opacity: 0;
+      will-change: opacity, transform;
+    }
+    #dedication .title {
+      font-size: clamp(26px, 4.9dvh, 52px);
+      font-weight: 400;
+      font-style: italic;
+      letter-spacing: 0.08em;
+      color: #fff6e6;
+      text-shadow:
+        0 0 18px rgba(255, 200, 118, 0.62),
+        0 0 42px rgba(255, 146, 86, 0.28),
+        0 2px 14px rgba(4, 5, 14, 0.90);
+      line-height: 1.15;
+      text-align: center;
+      padding: 0 22px;
+    }
+    #dedication .sub {
+      margin-top: 4px;
+      font-size: clamp(13px, 2.0dvh, 18px);
+      font-style: italic;
+      letter-spacing: 0.16em;
+      color: rgba(255, 224, 174, 0.88);
+      text-shadow: 0 0 14px rgba(255, 188, 102, 0.50), 0 1px 8px rgba(0, 0, 0, 0.85);
+    }
+    #dedication .flourish {
+      margin-top: 8px;
+      width: clamp(92px, 26vw, 176px);
+      height: 12px;
+      display: flex; align-items: center; justify-content: center; gap: 10px;
+      opacity: 0.90;
+    }
+    #dedication .line {
+      flex: 1; height: 1px;
+      background: linear-gradient(90deg, rgba(255,214,150,0), rgba(255,220,162,0.88), rgba(255,214,150,0));
+    }
+    #dedication .spark {
+      width: 6px; height: 6px; transform: rotate(45deg);
+      background: #ffe0a3;
+      box-shadow: 0 0 10px rgba(255, 206, 120, 0.95), 0 0 20px rgba(255, 172, 92, 0.55);
+    }
+
+    #sunCtaWrap {
+      position: fixed;
+      bottom: max(58px, calc(54px + env(safe-area-inset-bottom)));
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex; flex-direction: column; align-items: center; gap: 8px;
+      z-index: 20;
+      opacity: 0;
+      pointer-events: none;
+      will-change: opacity, transform;
+    }
+    #orbitHint {
+      font: 400 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      letter-spacing: 0.06em;
+      color: rgba(214, 232, 255, 0.84);
+      text-shadow: 0 1px 8px rgba(0, 0, 0, 0.90);
+      pointer-events: none;
+      transition: opacity 0.4s ease;
+    }
+    #btnSun {
+      appearance: none;
+      border: 1.5px solid rgba(255, 214, 134, 0.84);
+      background: linear-gradient(135deg, rgba(255, 176, 68, 0.36), rgba(196, 114, 24, 0.50));
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      color: #fff6e5;
+      font: 600 16px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      letter-spacing: 0.05em;
+      padding: 13px 28px;
+      border-radius: 999px;
+      white-space: nowrap;
+      cursor: pointer;
+      box-shadow: 0 0 22px rgba(255, 178, 72, 0.38), inset 0 1px 0 rgba(255, 244, 214, 0.45);
+      animation: sunBreath 2.3s ease-in-out infinite;
+      transition: transform 0.18s ease, background 0.4s ease, border-color 0.4s ease, box-shadow 0.4s ease;
+    }
+    #btnSun.warm {
+      border-color: rgba(168, 218, 255, 0.70);
+      background: linear-gradient(135deg, rgba(64, 128, 198, 0.36), rgba(32, 68, 122, 0.50));
+      box-shadow: 0 0 18px rgba(124, 192, 255, 0.30), inset 0 1px 0 rgba(220, 242, 255, 0.36);
+      animation: none;
+    }
+    #btnSun:hover { transform: scale(1.04); }
+    #btnSun:active { transform: scale(0.96); }
+    @keyframes sunBreath {
+      0%, 100% { box-shadow: 0 0 18px rgba(255, 178, 72, 0.30), inset 0 1px 0 rgba(255, 244, 214, 0.42); }
+      50% { box-shadow: 0 0 34px rgba(255, 192, 86, 0.68), inset 0 1px 0 rgba(255, 248, 224, 0.74); }
+    }
+
+    #hud {
+      position: fixed;
+      bottom: max(18px, calc(12px + env(safe-area-inset-bottom)));
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex; gap: 10px; align-items: center;
+      z-index: 15;
+    }
+    #hud.hidden { display: none; }
+    .pill {
+      appearance: none;
+      border: 1px solid rgba(255, 226, 182, 0.28);
+      background: rgba(8, 12, 24, 0.58);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      color: rgba(248, 242, 234, 0.92);
+      font: 400 13px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      letter-spacing: 0.03em;
+      padding: 8px 15px;
+      border-radius: 999px;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background 0.22s, border-color 0.22s, transform 0.16s;
+    }
+    .pill:hover { background: rgba(24, 28, 48, 0.78); border-color: rgba(255, 224, 175, 0.56); }
+    .pill:active { transform: scale(0.96); }
+  </style>
+</head>
+<body>
+  <div id="dedication" aria-label="Elif Aşkıma Güneşim">
+    <div class="title">Elif Aşkıma</div>
+    <div class="sub">Güneşim…</div>
+    <div class="flourish">
+      <span class="line"></span>
+      <span class="spark"></span>
+      <span class="line"></span>
+    </div>
+  </div>
+  <div id="sunCtaWrap">
+    <div id="orbitHint">↻ 360° döndürmek için kaydır</div>
+    <button id="btnSun" type="button">☀ Güneşim Ol</button>
+  </div>
+  <div id="hud" class="hidden">
+    <button id="btnAudio" class="pill" type="button">♪ Müzik</button>
+    <button id="btnReplay" class="pill" type="button">↻ Baştan</button>
+  </div>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

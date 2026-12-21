@@ -54,7 +54,7 @@ void main() {
 const FILM_FRAG = /* glsl */`
 uniform sampler2D tSharp, tBloom;
 uniform vec2 uRes;
-uniform float uTime, uExposure, uBloomAdd, uGrain, uVignette, uFade, uThaw;
+uniform float uTime, uExposure, uBloomAdd, uGrain, uVignette, uFade, uThaw, uDoom;
 
 float h1(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * 0.1031);
@@ -78,10 +78,11 @@ void main() {
   vec3 bloom = texture(tBloom, vUv).rgb;
   col += bloom * uBloomAdd;
 
-  // Dynamic photochemical halation: icy cyan glint when frozen, warm golden amber when thawed!
+  // Dynamic photochemical halation: icy cyan -> warm golden amber -> Latveria emerald!
   float bl = max(bloom.r, max(bloom.g, bloom.b));
   vec3 halTint = mix(vec3(0.45, 0.78, 1.05), vec3(1.05, 0.56, 0.22), uThaw);
-  col += halTint * max(bl - 0.68, 0.0) * 0.062;
+  halTint = mix(halTint, vec3(0.20, 1.18, 0.44), uDoom);
+  col += halTint * max(bl - 0.68, 0.0) * mix(0.062, 0.088, uDoom);
 
   // Exposure + graceful highlight shoulder + Hable filmic curve
   col *= uExposure;
@@ -89,14 +90,17 @@ void main() {
   col = mix(col, vec3(l0), smoothstep(2.6, 9.5, l0) * 0.22);
   col = max(hable(col * 1.92) / hable(vec3(11.2)), 0.0);
 
-  // Subtle cold-to-warm film grade (keeping deep crisp night blacks!)
+  // Subtle cold-to-warm-to-Doom film grade (keeping deep crisp night blacks!)
   float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
   vec3 coldShadow = vec3(0.88, 0.94, 1.08);
   vec3 coldHi     = vec3(0.95, 1.00, 1.06);
   vec3 warmShadow = vec3(0.93, 0.95, 1.03);
   vec3 warmHi     = vec3(1.06, 1.00, 0.93);
+  vec3 doomShadow = vec3(0.82, 0.98, 0.87);
+  vec3 doomHi     = vec3(0.90, 1.10, 0.94);
   vec3 grade = mix(mix(coldShadow, coldHi, smoothstep(0.08, 0.68, l)),
                    mix(warmShadow, warmHi, smoothstep(0.08, 0.68, l)), uThaw);
+  grade = mix(grade, mix(doomShadow, doomHi, smoothstep(0.08, 0.68, l)), uDoom);
   col *= grade;
 
   // Crisp deep obsidian film black toe
@@ -162,6 +166,7 @@ export class KokinaPost {
       uVignette: { value: 0.28 },
       uFade: { value: 1.0 },
       uThaw: { value: 0.0 },
+      uDoom: { value: 0.0 },
     });
 
     this.w = 1;
@@ -207,9 +212,10 @@ export class KokinaPost {
     t.bloomUp.forEach((m) => m.dispose());
   }
 
-  setParams({ T = 0, thaw = 0, fade = 1.0, exposure = 1.02, bloomAdd = 0.44 } = {}) {
+  setParams({ T = 0, thaw = 0, doom = 0, fade = 1.0, exposure = 1.02, bloomAdd = 0.44 } = {}) {
     this.film.u.uTime.value = T;
     this.film.u.uThaw.value = thaw;
+    this.film.u.uDoom.value = doom;
     this.film.u.uFade.value = fade;
     this.film.u.uExposure.value = exposure;
     this.film.u.uBloomAdd.value = this.nobloom ? 0.0 : bloomAdd;

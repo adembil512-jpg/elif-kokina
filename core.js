@@ -63,6 +63,8 @@ export const U = {
   uLedMode: { value: 0 },      // 0 = off, 1 = holiday music rhythm, 2 = steady warm on
   uBeat: { value: 0.0 },       // global musical beat pulse (0..1)
   uLedGlow: { value: 0.0 },    // average LED glow intensity for snow reflection
+  uDoom: { value: 0.0 },       // 0 = normal, 1 = complete Doctor Doom burn & ash
+  uBurnY: { value: 2.0 },      // world-space vertical top-to-bottom burn front (1.58 -> -0.18)
   uKeyDir: { value: KEY_DIR.clone() },
   uMoonDir: { value: MOON_DIR.clone() },
   uSunDir: { value: SUN_DIR.clone() },
@@ -105,6 +107,8 @@ uniform float uFrostTime;
 uniform float uFrostGrow;
 uniform float uFrostThaw;
 uniform float uFrostSweep;
+uniform float uDoomVal;
+uniform float uDoomBurnY;
 uniform vec3 uFrostSunDir;
 varying vec3 vFrostWPos;
 varying vec3 vFrostWNorm;
@@ -174,21 +178,47 @@ export function injectFrostThaw(material, opts = {}) {
     shader.uniforms.uFrostGrow = U.uGrow;
     shader.uniforms.uFrostThaw = U.uThaw;
     shader.uniforms.uFrostSweep = U.uFrostSweep;
+    shader.uniforms.uDoomVal = U.uDoom;
+    shader.uniforms.uDoomBurnY = U.uBurnY;
     shader.uniforms.uFrostSunDir = U.uSunDir;
 
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        `#include <common>\nvarying vec3 vFrostWPos;\nvarying vec3 vFrostWNorm;`
+        `#include <common>
+        uniform float uFrostTime;
+        uniform float uDoomVal;
+        uniform float uDoomBurnY;
+        varying vec3 vFrostWPos;
+        varying vec3 vFrostWNorm;`
+      )
+      .replace(
+        '#include <project_vertex>',
+        `vec4 mvPosition = vec4( transformed, 1.0 );
+        vec4 fWp = vec4( transformed, 1.0 );
+        #ifdef USE_INSTANCING
+          fWp = instanceMatrix * fWp;
+        #endif
+        fWp = modelMatrix * fWp;
+        ${groundMode ? '' : `
+        if (uDoomVal > 0.001) {
+          float _nearMelt = smoothstep(uDoomBurnY - 0.30, uDoomBurnY + 0.04, fWp.y);
+          float _meltAct = smoothstep(0.05, 0.25, uDoomVal);
+          float _meltDrop = _nearMelt * _nearMelt * 0.14 * _meltAct;
+          float _radShrink = 1.0 - _nearMelt * 0.26 * _meltAct;
+          float _xzWobX = sin(fWp.y * 16.0 + uFrostTime * 6.0 + fWp.x * 11.0) * 0.015 * _nearMelt * _meltAct;
+          float _xzWobZ = cos(fWp.y * 14.0 + uFrostTime * 5.2 + fWp.z * 9.0) * 0.015 * _nearMelt * _meltAct;
+          fWp.x = fWp.x * _radShrink + _xzWobX;
+          fWp.z = fWp.z * _radShrink + _xzWobZ;
+          fWp.y = max(0.01, fWp.y - _meltDrop);
+        }`}
+        vFrostWPos = fWp.xyz;
+        mvPosition = viewMatrix * fWp;
+        gl_Position = projectionMatrix * mvPosition;`
       )
       .replace(
         '#include <worldpos_vertex>',
         `#include <worldpos_vertex>
-        vec4 fWpLocal = vec4(transformed, 1.0);
-        #ifdef USE_INSTANCING
-          fWpLocal = instanceMatrix * fWpLocal;
-        #endif
-        vFrostWPos = (modelMatrix * fWpLocal).xyz;
         vec3 fWnLocal = objectNormal;
         #ifdef USE_INSTANCING
           fWnLocal = mat3(instanceMatrix) * fWnLocal;
@@ -268,7 +298,39 @@ export function injectFrostThaw(material, opts = {}) {
         float _velvet = _frFres2 * 0.56 + _frFres3 * 0.22;
         vec3 _velvetTint = vec3(${rimColor.r.toFixed(3)}, ${rimColor.g.toFixed(3)}, ${rimColor.b.toFixed(3)});
         diffuseColor.rgb = mix(diffuseColor.rgb, _velvetTint, _velvet * _thawed * 0.30);
-        ` : ''}`
+        ` : ''}
+
+        // 6. Doctor Doom top-to-bottom emerald flame burn & char (Metal-safe)
+        float _dCharAmt = 0.0;
+        float _dEmberAmt = 0.0;
+        float _dFlameRim = 0.0;
+        if (uDoomVal > 0.005) {
+          ${groundMode ? `
+          // Fallen ground berries char cleanly to dark soot and dissolve by noise (no glowing half-moon slices!)
+          float _gBurn = smoothstep(0.32, 0.02, uDoomBurnY);
+          float _gDiss = (_frN * 0.65 + _frFine * 0.35);
+          if (_gDiss < _gBurn * 1.15 - 0.06) discard;
+          float _gChar = smoothstep(0.02, 0.45, _gBurn);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.022, 0.028, 0.024), _gChar * 0.94);
+          _dCharAmt = _gChar;
+          _dFlameRim = smoothstep(_gBurn * 1.15 - 0.16, _gBurn * 1.15 - 0.04, _gDiss) * (1.0 - _gDiss) * 0.35 * _gBurn;
+          _dEmberAmt = 0.0;
+          ` : `
+          float _dY = vFrostWPos.y + (_frN - 0.5) * 0.24 + (_frFine - 0.5) * 0.08;
+          if (_dY > uDoomBurnY) discard;
+          float _above = _dY - uDoomBurnY;
+          float _dOn = smoothstep(0.02, 0.16, uDoomVal);
+          float _mistTint = smoothstep(0.0, 0.28, uDoomVal) * 0.22;
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.55, 0.90, 0.62), _mistTint);
+          _dCharAmt = smoothstep(-0.30, -0.04, _above) * _dOn;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.020, 0.026, 0.022), _dCharAmt * 0.95);
+          if (_above > -0.24) {
+            float _vein = smoothstep(0.54, 0.80, frNoise3(vFrostWPos * 22.0 + vec3(0.0, uFrostTime * 1.2, 0.0)) * 0.65 + _frFine * 0.35);
+            _dEmberAmt = smoothstep(-0.22, -0.02, _above) * _vein * _dOn;
+          }
+          _dFlameRim = smoothstep(-0.068, -0.004, _above) * _dOn;
+          `}
+        }`
       )
       .replace(
         '#include <roughnessmap_fragment>',
@@ -276,7 +338,11 @@ export function injectFrostThaw(material, opts = {}) {
         // Frosted crystalline facets -> wet dewy glisten along meltfront -> crisp natural material!
         roughnessFactor = mix(roughnessFactor, ${isPaper ? '0.46' : isPlush ? '0.68' : '0.30'}, _frostAmt * 0.74);
         roughnessFactor = mix(roughnessFactor, 0.08, _meltBand * 0.85);
-        ${isBerry ? 'roughnessFactor = mix(roughnessFactor, 0.12, _thawed);' : ''}`
+        ${isBerry ? 'roughnessFactor = mix(roughnessFactor, 0.12, _thawed);' : ''}
+        if (uDoomVal > 0.005) {
+          roughnessFactor = mix(roughnessFactor, 0.95, _dCharAmt * 0.88);
+          roughnessFactor = mix(roughnessFactor, 0.16, _dFlameRim * 0.75);
+        }`
       )
       .replace(
         '#include <emissivemap_fragment>',
@@ -298,7 +364,14 @@ export function injectFrostThaw(material, opts = {}) {
         totalEmissiveRadiance += vec3(1.65, 1.02, 0.42) * _meltBand * (0.55 + 0.62 * _sunSide) * 0.82;
         // Delicate cold rim sheen when frozen
         totalEmissiveRadiance += vec3(0.20, 0.34, 0.58) * _frFres3 * _frostAmt * 0.36;
-        ${isPlush ? 'totalEmissiveRadiance += vec3(0.16, 0.13, 0.10) * _frFres3 * _thawed * 0.20;' : ''}`
+        ${isPlush ? 'totalEmissiveRadiance += vec3(0.16, 0.13, 0.10) * _frFres3 * _thawed * 0.20;' : ''}
+        if (uDoomVal > 0.005) {
+          float _dFlick = 0.86 + 0.14 * sin(uFrostTime * 19.0 + vFrostWPos.x * 23.0 + vFrostWPos.z * 17.0);
+          vec3 _dEmberCol = vec3(0.14, 1.48, 0.42);
+          vec3 _dRimHot = mix(vec3(0.12, 1.65, 0.46), vec3(0.55, 2.45, 0.88), _dFlameRim * _dFlameRim);
+          totalEmissiveRadiance += _dEmberCol * _dEmberAmt * 1.15 * _dFlick;
+          totalEmissiveRadiance += _dRimHot * _dFlameRim * 1.38 * _dFlick;
+        }`
       );
   };
   material.needsUpdate = true;

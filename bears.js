@@ -1,7 +1,7 @@
 // bears.js — v3 4 sculpted white plush mini teddy bears with elastic easeOutBack emergence & gentle holiday-music head bob!
 // Full 360° placement with dedicated clean pockets (zero clipping with berries, oranges, pinecones, or leaves).
 import * as THREE from 'three';
-import { injectFrostThaw, clamp, lerp, smooth, easeOutBack } from './core.js';
+import { injectFrostThaw, clamp, lerp, smooth, easeOutBack, U } from './core.js';
 
 function sculptedBlob(rx, ry, rz, cheekWiden = 0, wSeg = 22, hSeg = 16) {
   const g = new THREE.SphereGeometry(1, wSeg, hSeg);
@@ -228,7 +228,25 @@ export function buildBears(textures) {
       color: 0x09090d, roughness: 0.06, metalness: 0.14,
     }), { snowDust: 0.0, frostStrength: 0.50, cacheKey: 'bear_eye_v3' }),
 
-    eyeSpark: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+    eyeSpark: new THREE.ShaderMaterial({
+      uniforms: { uDoom: U.uDoom, uBurnY: U.uBurnY },
+      vertexShader: /* glsl */`
+        varying float vWY;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWY = wp.y;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }`,
+      fragmentShader: /* glsl */`
+        uniform float uDoom, uBurnY;
+        varying float vWY;
+        void main() {
+          if (uDoom > 0.01 && vWY > uBurnY - 0.02) discard;
+          float ember = uDoom > 0.01 ? smoothstep(uBurnY - 0.14, uBurnY - 0.02, vWY) : 0.0;
+          vec3 col = mix(vec3(1.0), vec3(0.35, 1.65, 0.72), ember);
+          gl_FragColor = vec4(col, 1.0);
+        }`,
+    }),
 
     nose: injectFrostThaw(new THREE.MeshStandardMaterial({
       color: 0x241411, roughness: 0.34, metalness: 0.05,

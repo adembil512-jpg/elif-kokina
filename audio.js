@@ -137,6 +137,18 @@ export function createKokinaAudio(ctx) {
   reverb.buffer = makeReverbImpulse(ctx, 2.4, 2.3);
   const bellBuf = makeBellBuffer(ctx);
 
+  // Reusable noise buffer for Doctor Doom mystical flame whoosh & crackling ash rumble
+  const noiseLen = Math.floor(ctx.sampleRate * 2.0);
+  const noiseBuf = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
+  {
+    const d = noiseBuf.getChannelData(0);
+    let s = 9187;
+    for (let i = 0; i < noiseLen; i++) {
+      s = (s * 16807) % 2147483647;
+      d[i] = (s / 2147483647) * 2 - 1;
+    }
+  }
+
   dry.connect(comp);
   reverb.connect(wet);
   wet.connect(comp);
@@ -247,6 +259,70 @@ export function createKokinaAudio(ctx) {
   let barIdx = 0;
   let nextTime = ctx.currentTime + 0.06;
 
+  function playDoomWhoosh(time, dur = 4.2, vel = 0.22) {
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuf;
+    src.loop = true;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 1.6;
+    bp.frequency.setValueAtTime(160, time);
+    bp.frequency.exponentialRampToValueAtTime(980, time + 1.15);
+    bp.frequency.exponentialRampToValueAtTime(240, time + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, time);
+    g.gain.linearRampToValueAtTime(vel, time + 0.35);
+    g.gain.exponentialRampToValueAtTime(vel * 0.45, time + dur * 0.72);
+    g.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(dry);
+    g.connect(reverb);
+    src.start(time);
+    src.stop(time + dur + 0.05);
+  }
+
+  function playDoomCrackle(time, vel = 0.09) {
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1200 + (time * 313 % 1800), time);
+    bp.Q.value = 2.8;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(vel, time);
+    g.gain.exponentialRampToValueAtTime(0.0001, time + 0.09);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(dry);
+    g.connect(reverb);
+    src.start(time, (time * 0.37) % 1.4, 0.11);
+  }
+
+  function playDoomChord(time, dur = 4.6, vel = 0.14) {
+    // Ominous Latveria brassy minor-flat-2 drone: D1, A1, Eb2
+    [73.42, 110.00, 155.56].forEach((f, idx) => {
+      const o = ctx.createOscillator();
+      o.type = idx === 0 ? 'sawtooth' : 'triangle';
+      o.frequency.setValueAtTime(f, time);
+      o.detune.value = (idx - 1) * 6.0;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(idx === 0 ? 340 : 520, time);
+      lp.frequency.exponentialRampToValueAtTime(140, time + dur);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, time);
+      g.gain.linearRampToValueAtTime(vel * (idx === 0 ? 0.9 : 0.62), time + 0.25);
+      g.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+      o.connect(lp);
+      lp.connect(g);
+      g.connect(dry);
+      g.connect(reverb);
+      o.start(time);
+      o.stop(time + dur + 0.08);
+    });
+  }
+
   function setMode(nextMode) {
     if (mode === nextMode) return;
     mode = nextMode;
@@ -254,7 +330,10 @@ export function createKokinaAudio(ctx) {
     nextTime = now + 0.05;
     beatLog.length = 0;
 
-    if (mode === 'holiday') {
+    if (mode === 'doom') {
+      padFilter.frequency.setTargetAtTime(190, now, 0.4);
+      padGain.gain.setTargetAtTime(0.06, now, 0.4);
+    } else if (mode === 'holiday') {
       stepIdx = 0;
       holidayStart = now + 0.05;
       padFilter.frequency.setTargetAtTime(640, now, 0.5);
@@ -267,6 +346,16 @@ export function createKokinaAudio(ctx) {
       barIdx = 0;
       padFilter.frequency.setTargetAtTime(420, now, 0.7);
       padGain.gain.setTargetAtTime(0.09, now, 0.6);
+    }
+  }
+
+  function triggerDoom() {
+    const now = ctx.currentTime;
+    setMode('doom');
+    playDoomChord(now, 5.4, 0.16);
+    playDoomWhoosh(now, 4.6, 0.20);
+    for (let k = 0; k < 12; k++) {
+      playDoomCrackle(now + 0.35 + k * 0.28 + (k % 3) * 0.07, 0.06 + (k % 4) * 0.015);
     }
   }
 
@@ -286,7 +375,13 @@ export function createKokinaAudio(ctx) {
   function schedule() {
     if (ctx.state === 'closed') return;
     while (nextTime < ctx.currentTime + 0.48) {
-      if (mode === 'holiday') {
+      if (mode === 'doom') {
+        playDoomChord(nextTime, 4.4, 0.10);
+        playDoomCrackle(nextTime + 0.7, 0.05);
+        playDoomCrackle(nextTime + 1.9, 0.045);
+        playDoomCrackle(nextTime + 3.0, 0.04);
+        nextTime += 4.2;
+      } else if (mode === 'holiday') {
         const s = HOLIDAY_STEPS[stepIdx % HOLIDAY_STEPS.length];
         if (s) {
           if (s.m) playNote(s.m, nextTime, Math.max(0.28, s.d * 1.1), 0.24, 'glock');
@@ -355,6 +450,7 @@ export function createKokinaAudio(ctx) {
     setMode,
     getMode: () => mode,
     triggerThaw,
+    triggerDoom,
     getBeatState,
     toggleMute() {
       muted = !muted;

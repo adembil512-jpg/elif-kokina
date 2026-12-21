@@ -539,6 +539,8 @@ function buildFairyLightString(bearPockets) {
       uTime: U.uTime,
       uGrow: U.uGrow,
       uThaw: U.uThaw,
+      uDoom: U.uDoom,
+      uBurnY: U.uBurnY,
     },
     vertexShader: /* glsl */`
       attribute float aChan;
@@ -546,6 +548,7 @@ function buildFairyLightString(bearPockets) {
       uniform float uGrow;
       varying float vCh;
       varying float vSeed;
+      varying float vWY;
       varying vec3 vNormalV;
       varying vec3 vViewV;
       varying float vVis;
@@ -553,6 +556,7 @@ function buildFairyLightString(bearPockets) {
         vCh = aChan;
         vSeed = aSeed;
         vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
+        vWY = wp.y;
         float hNorm = clamp(wp.y / 1.48, 0.0, 1.0);
         vVis = smoothstep(hNorm - 0.06, hNorm + 0.06, uGrow * 1.15);
         vec4 mv = viewMatrix * wp;
@@ -562,11 +566,12 @@ function buildFairyLightString(bearPockets) {
       }`,
     fragmentShader: /* glsl */`
       uniform vec4 uLedCh;
-      uniform float uLedMode, uTime, uThaw;
-      varying float vCh, vSeed, vVis;
+      uniform float uLedMode, uTime, uThaw, uDoom, uBurnY;
+      varying float vCh, vSeed, vWY, vVis;
       varying vec3 vNormalV, vViewV;
       void main() {
         if (vVis < 0.05) discard;
+        if (uDoom > 0.01 && vWY > uBurnY + 0.01) discard;
         float lvl = uLedCh.x;
         if (vCh > 0.5 && vCh < 1.5) lvl = uLedCh.y;
         else if (vCh > 1.5 && vCh < 2.5) lvl = uLedCh.z;
@@ -584,6 +589,10 @@ function buildFairyLightString(bearPockets) {
         vec3 litCol = mix(warmA, warmB, (vCh < 0.5 || (vCh > 1.5 && vCh < 2.5)) ? 0.78 : 0.18);
         float breath = 0.94 + 0.06 * sin(uTime * 2.2 + vSeed * 18.0);
         vec3 col = mix(glassOff, litCol * breath * (0.68 + 0.62 * ndv), clamp(lvl, 0.0, 1.0));
+        if (uDoom > 0.01) {
+          float rim = smoothstep(uBurnY - 0.10, uBurnY + 0.01, vWY);
+          col = mix(col, vec3(0.45, 2.85, 0.95), rim);
+        }
         gl_FragColor = vec4(col, 1.0);
       }`,
   });
@@ -608,16 +617,19 @@ function buildFairyLightString(bearPockets) {
       uTime: U.uTime,
       uPr: { value: 1.0 },
       uGrow: U.uGrow,
+      uDoom: U.uDoom,
+      uBurnY: U.uBurnY,
     },
     vertexShader: /* glsl */`
       attribute float aChan;
       attribute float aSeed;
       uniform vec4 uLedCh;
-      uniform float uTime, uPr, uGrow;
+      uniform float uTime, uPr, uGrow, uDoom, uBurnY;
       varying float vBright;
       varying float vSeed;
       void main() {
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vec4 mv = viewMatrix * wp;
         float lvl = uLedCh.x;
         if (aChan > 0.5 && aChan < 1.5) lvl = uLedCh.y;
         else if (aChan > 1.5 && aChan < 2.5) lvl = uLedCh.z;
@@ -625,8 +637,9 @@ function buildFairyLightString(bearPockets) {
 
         float hNorm = clamp(position.y / 1.48, 0.0, 1.0);
         float gVis = smoothstep(hNorm - 0.05, hNorm + 0.05, uGrow * 1.15);
+        float doomMask = uDoom > 0.01 ? (1.0 - smoothstep(uBurnY - 0.04, uBurnY + 0.02, wp.y)) * (1.0 - smoothstep(0.0, 0.16, uDoom)) : 1.0;
         float twinkle = 0.92 + 0.08 * sin(uTime * 2.8 + aSeed * 15.0);
-        vBright = lvl * gVis * twinkle;
+        vBright = lvl * gVis * doomMask * twinkle;
         vSeed = aSeed;
         float sz = mix(4.0, 42.0, clamp(vBright, 0.0, 1.0)) * uPr;
         gl_PointSize = clamp(sz / max(-mv.z, 0.5), 0.0, 56.0);
